@@ -240,7 +240,33 @@ else
 
     rm -rf "$VENV_DIR"
     rm -rf "$VENV_T5_DIR"
-    "$BEST_PY" -m venv "$VENV_DIR"
+
+    # Some Python distributions (for example uv-managed CPython) may fail on
+    # `python -m venv` because ensurepip is blocked in base envs.
+    # Fall back to `uv venv` and bootstrap pip into the created venv.
+    if "$BEST_PY" -m venv "$VENV_DIR"; then
+        :
+    else
+        echo "⚠️  '$BEST_PY -m venv' failed. Trying uv-based venv fallback..."
+        rm -rf "$VENV_DIR"
+        if command -v uv &>/dev/null; then
+            run_quiet "create venv (uv fallback)" uv venv --python "$BEST_PY" "$VENV_DIR"
+        else
+            echo "❌ ERROR: Failed to create venv with '$BEST_PY -m venv' and uv is not installed."
+            exit 1
+        fi
+    fi
+
+    if ! "$VENV_DIR/bin/python" -m pip --version &>/dev/null; then
+        if command -v uv &>/dev/null; then
+            echo "   pip not found in venv — bootstrapping pip via uv..."
+            run_quiet "bootstrap pip in venv" uv pip install --python "$VENV_DIR/bin/python" pip
+        else
+            echo "❌ ERROR: venv was created without pip and uv is not installed."
+            exit 1
+        fi
+    fi
+
     source "$VENV_DIR/bin/activate"
     cd "$SCRIPT_DIR"
     install_python_stack
